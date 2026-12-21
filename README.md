@@ -1,80 +1,103 @@
-# PlantVEP-Distill: Distilling multiple genomic foundation models for variant effect prediction in plants
+# PlantVEP-Distill
 
-PlantVEP-Distill predicts the functional impact of single-nucleotide variants in plants.
-Each species model is a PlantCaduceus-l28 backbone fine-tuned (distilled) on the
-per-variant log-likelihood-ratio (LLR) ensemble of several plant genomic language
-models, and is evaluated zero-shot on rare-vs-common enrichment, missense-vs-
-synonymous discrimination and experimentally validated causal mutations.
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+[![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
 
-## Models and datasets (Hugging Face)
+PlantVEP-Distill predicts the functional impact of single-nucleotide variants in plants. Each species model is a PlantCaduceus-l28 backbone distilled from the per-variant log-likelihood-ratio (LLR) ensemble of several plant genomic foundation models, and is evaluated zero-shot on rare-vs-common enrichment, missense-vs-synonymous discrimination and experimentally validated causal mutations.
 
-Weights and genome-wide score caches are not redistributed in this repository;
-they are published on Hugging Face:
+## Data & Model Download 💾
 
-| Type | Repository | Contents |
-|---|---|---|
-| model | `xxl0001/PlantVEP-Distill-Ath` | Arabidopsis student checkpoint (HF format) |
-| model | `xxl0001/PlantVEP-Distill-Rice` | rice student checkpoint |
-| model | `xxl0001/PlantVEP-Distill-Maize` | maize student checkpoint |
-| dataset | `xxl0001/PlantVEP-Distill-Ath-vep` | TAIR10 reference, 1001G variants, conservation tracks, per-model genome-wide LLR caches, `result_all.parquet` |
-| dataset | `xxl0001/PlantVEP-Distill-Rice-vep` | IRGSP-1.0 reference, 3K Rice Genomes variants, conservation tracks, LLR caches, `result_all.parquet` |
-| dataset | `xxl0001/PlantVEP-Distill-Maize-vep` | B73 v5 reference, MaizeGDB variants, conservation tracks, LLR caches, `result_all.parquet` |
+Model weights and genome-wide score caches are hosted on Hugging Face:
 
-Evaluation headlines (rare-variant enrichment odds ratio / missense-vs-synonymous
-AUROC): Ath 10.96 / 0.705, Rice 13.69 / 0.598, Maize 6.23 / 0.639.
+| Resource | Repository | Contents |
+| :--- | :--- | :--- |
+| Model | [`xxl0001/PlantVEP-Distill-Ath`](https://huggingface.co/xxl0001/PlantVEP-Distill-Ath) | Arabidopsis student checkpoint |
+| Model | [`xxl0001/PlantVEP-Distill-Rice`](https://huggingface.co/xxl0001/PlantVEP-Distill-Rice) | rice student checkpoint |
+| Model | [`xxl0001/PlantVEP-Distill-Maize`](https://huggingface.co/xxl0001/PlantVEP-Distill-Maize) | maize student checkpoint |
+| Dataset | [`xxl0001/PlantVEP-Distill-Ath-vep`](https://huggingface.co/datasets/xxl0001/PlantVEP-Distill-Ath-vep) | TAIR10 reference, 1001G variants, conservation tracks, per-model LLR caches, `result_all.parquet` |
+| Dataset | [`xxl0001/PlantVEP-Distill-Rice-vep`](https://huggingface.co/datasets/xxl0001/PlantVEP-Distill-Rice-vep) | IRGSP-1.0 reference, 3K Rice Genomes variants, conservation tracks, LLR caches, `result_all.parquet` |
+| Dataset | [`xxl0001/PlantVEP-Distill-Maize-vep`](https://huggingface.co/datasets/xxl0001/PlantVEP-Distill-Maize-vep) | B73 v5 reference, MaizeGDB variants, conservation tracks, LLR caches, `result_all.parquet` |
 
-## Repository layout
+Download a single table or one model's shards with `hf_hub_download`, or pull a complete snapshot with `hf download <repo_id> --repo-type dataset`.
 
-```
-data/         flat case-study tables: ath_validated_19, rice_validated_19,
-              maize_validated_15 percentiles (one row per variant x model)
-notebooks/    Ath/ Rice/ Maize/ CrossSpecies/ analysis notebooks; every
-              analysis figure and case-study table is rendered here
-code/
-  inference/      genome-wide LLR scoring for the Arabidopsis teacher models
-  distillation/   Arabidopsis soft-label distillation and training
-  preprocessing/  variant filtering for the Arabidopsis variant panel
-PIPELINE.md   stage-by-stage map from manuscript panel A to these files
-LICENSE       Apache-2.0
+## 1. Install 🚀
+
+```bash
+git clone https://github.com/xlxianglei/PlantVEP-Distill.git
+cd PlantVEP-Distill
+pip install torch transformers accelerate mamba-ssm triton pyfaidx numpy pandas pyarrow
 ```
 
-## Paths and environment
+Genome-wide scoring and distillation require CUDA; the fused Mamba layers have no CPU path.
 
-Scripts and notebooks take their roots from environment variables and fall back
-to the author's cluster layout:
+## 2. Genome-wide LLR scoring ✒️
 
-- `PLANTVEP_REPO_ROOT` - repository root used by `code/` entry points
-- `PLANTVEP_RAW_ROOT` - per-notebook raw cache root (the `huggingface/<species>`
-  layout published as the `*-vep` datasets)
-- `PLANTVEP_ARIAL_PATH` - optional Arial font for figure rendering; without it
-  matplotlib's default font is used
+Score every SNV in non-overlapping windows (512 bp for PlantCaduceus/GPN, 8,192 bp for PlantCAD2/NTv3/PlantBiMoE/Botanic1) and write per-model LLR shards:
 
-The notebooks derive the repository root from their own location
-(`Path.cwd().parents[1]`) and read the case-study tables from `data/`.
+```bash
+python code/inference/compute_llr_genome_PlantCaduceus.py \
+    --genome_fasta ./reference_genome/TAIR10_Arabidopsis_thaliana.fa \
+    --model_path ./PlantCaduceus_l28 \
+    --output_dir ./unmask_llr/PlantCaduceus_l28_ath_512bp \
+    --window_size 512 --stride 512 --gpu 0
+```
 
-## Reproduction
+**Key Arguments:**
+* `--genome_fasta`: Reference FASTA; per-variant LLRs are extracted at the coordinates of that assembly.
+* `--model_path`: HF checkpoint directory of the teacher (or the distilled student).
+* `--output_dir`: Where the `*_llrs.pkl` shards and metadata are written.
+* `--window_size` / `--stride`: Window geometry (8,192 for PlantCAD2, NTv3, PlantBiMoE and Botanic1 scripts).
+* `--chromosomes`: Chromosome set to score (defaults to the five Arabidopsis chromosomes).
 
-1. Score every variant with each teacher model:
-   `code/inference/compute_llr_genome_*.py` (512 bp or 8,192 bp non-overlapping
-   windows, `LLR = logP(alt) - logP(ref)` after the A/C/G/T softmax).
-2. Standardization constants for distillation: `code/inference/cal_mu_sig.py`.
-3. Distil the students: `code/distillation/train_cod_plantcaduceus_arabidopsis.py`
-   (Arabidopsis), `code/distillation/distill_cod_top3mean_full5ep.py` (rice),
-   `code/distillation/distill_cod_maize_top3mean.py` (maize).
-4. Evaluate and render figures: the notebooks read `data/*.csv` plus the `*-vep`
-   datasets and write every analysis figure into `notebooks/<species>/`.
+The other teacher scripts (`compute_llr_genome_{plantcad2,gpn,ntv3,botanic1}.py`) share this interface, and the released `*-vep` datasets already contain their outputs, so re-scoring is only needed when changing the model or the variant set.
 
-## What is not in this repository
+**Performance Reference:**
+* **Hardware**: 2x NVIDIA GeForce RTX 4090
+* Scoring and distillation for all three species fit comfortably on this single workstation.
 
-- Model weights and genome-wide caches: see the Hugging Face table above.
-- Standalone ensemble-search and panel-rendering scripts from earlier
-  iterations: superseded by the notebook cells; the shipped `*_bestperk.tsv`
-  tables record the ensemble-search results.
+## 3. Distillation (Arabidopsis student) ⚡
 
-## License
+Distil the teacher-ensemble LLRs into a PlantCaduceus-l28 student with a mean-squared-error loss:
 
-Apache-2.0.
+```bash
+python code/distillation/train_cod_plantcaduceus_arabidopsis.py \
+    --data_path ./unmask_llr/Q75_k4_ath_512bp/Q75_k4_llrs.pkl \
+    --model_path ./PlantCaduceus_l28 \
+    --output_dir ./ath_train_outputs/PlantVEP-Distill-Ath \
+    --chrs all --lr 2e-4 --warmup_steps 1000
+```
+
+**Key Arguments:**
+* `--data_path`: Per-variant soft labels (the ensemble LLR pickle; the released `Q75_k4` cache in the Ath dataset reproduces the manuscript).
+* `--model_path`: Initial weights (pretrained PlantCaduceus-l28).
+* `--output_dir`: Checkpoints are written every 0.5 epoch for student selection.
+* `--chrs`: Chromosome subset for the ablation students reported in the paper.
+
+## 4. Reproduce figures & tables 📊
+
+All analysis figures and case-study tables are reproduced in the species notebooks:
+
+| Notebook | Description |
+| :--- | :--- |
+| [`notebooks/Ath/arabidopsis_variant_analysis.ipynb`](./notebooks/Ath/arabidopsis_variant_analysis.ipynb) | Arabidopsis panels: rare-variant enrichment, AUROC, GPN-Star benchmark, 19 EMS mutations. |
+| [`notebooks/Rice/rice_variant_analysis.ipynb`](./notebooks/Rice/rice_variant_analysis.ipynb) | Rice panels: enrichment, AUROC, 19 causal mutations with paired Wilcoxon statistics. |
+| [`notebooks/Maize/maize_variant_analysis.ipynb`](./notebooks/Maize/maize_variant_analysis.ipynb) | Maize panels: enrichment, AUROC, 15 causal mutations. |
+| [`notebooks/CrossSpecies/cross_species_transfer.ipynb`](./notebooks/CrossSpecies/cross_species_transfer.ipynb) | Cross-species transfer matrix (odds ratios and AUROCs). |
+
+Case-study tables ship in `data/` (`ath_validated_19`, `rice_validated_19`, `maize_validated_15`). Point the notebooks at your downloaded `*-vep` snapshot and run all cells; figures are written next to each notebook.
+
+## Environment variables
+
+| Variable | Purpose |
+| :--- | :--- |
+| `PLANTVEP_REPO_ROOT` | Repository root used by the `code/` entry points (defaults to the author's cluster path). |
+| `PLANTVEP_RAW_ROOT` | Raw cache root read by the notebooks (the `huggingface/<species>` layout of the `*-vep` datasets). |
+| `PLANTVEP_ARIAL_PATH` | Optional Arial font for figure rendering; matplotlib's default is used when absent. |
 
 ## Citation
 
 Manuscript in preparation.
+
+## License
+
+Apache-2.0. See [LICENSE](./LICENSE).

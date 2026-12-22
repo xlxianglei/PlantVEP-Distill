@@ -1,0 +1,33 @@
+# large data and weights (not tracked)
+*.parquet
+*.pkl
+*.f32
+*.npz
+*.npy
+*.h5
+*.pt
+*.bin
+*.safetensors
+
+# genomes / annotations
+*.fa
+*.fasta
+*.fna
+*.gff
+*.gff3
+*.gtf
+*.bw
+*.bigwig
+
+# caches
+__pycache__/
+*.pyc
+.cache/
+.ipynb_checkpoints/
+
+# os
+.DS_Store
+Thumbs.db
+
+# working archive / scratch (never publish)
+temp/

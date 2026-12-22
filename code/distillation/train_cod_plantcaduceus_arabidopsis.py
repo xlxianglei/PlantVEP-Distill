@@ -66,7 +66,7 @@ def parse_args():
     parser.add_argument("--sig", type=float, default=2.801774, help="LLR 标准化标准差")
     
     # 训练流程控制
-    parser.add_argument("--max_epochs", type=int, default=1, help="最大训练 epoch 数")
+    parser.add_argument("--max_epochs", type=int, default=3, help="最大训练 epoch 数")
     parser.add_argument("--val_chrs", type=str, default=None, help="验证集染色体，用逗号分隔；不传则不验证")
     parser.add_argument("--eval_steps", type=int, default=0, help="每多少个 optimizer step 验证一次；0 表示不做定步验证")
     parser.add_argument("--early_stopping_patience", type=int, default=0, help="验证 loss 连续多少次未提升后早停；0 表示不早停")

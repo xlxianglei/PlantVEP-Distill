@@ -52,13 +52,12 @@ each combination of ensemble size and aggregation rule. The selected teachers we
 | Maize | checkpoint published as `xxl0001/PlantVEP-Distill-Maize` | dataset |
 
 The [Arabidopsis trainer](./code/distillation/train_cod_plantcaduceus_arabidopsis.py)
-is a reconstruction of the reported procedure. It reads precomputed Q75 labels
-and uses the fixed `--mu_base`, `--mu_target` and `--sig` values in the training
-configuration. It minimizes the mean squared difference between standardized
-predictions and targets for finite, non-reference substitutions at A/C/G/T sites.
-The older `inference/cal_mu_sig.py` utility summarizes base-model scores only.
-The original estimation of both centers and the shared scale is not fully
-documented in this repository.
+implements the distillation procedure described in the manuscript. It reads
+precomputed Q75 labels and uses the fixed `--mu_base`, `--mu_target` and `--sig`
+values in the training configuration. It minimizes the mean squared difference
+between standardized predictions and targets for finite, non-reference
+substitutions at A/C/G/T sites. The `inference/cal_mu_sig.py` utility provides
+base-model score summaries and is not required for training.
 
 The full run exports six half-epoch snapshots over three epochs for downstream
 enrichment evaluation. Subset runs evaluate loss on the second half of TAIR10

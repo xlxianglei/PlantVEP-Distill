@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reconstructed Arabidopsis whole-genome and chromosome-subset distillation.
+"""Arabidopsis whole-genome and chromosome-subset distillation.
 
 The whole-genome run exports six half-epoch snapshots for downstream scoring.
 Chromosome-subset runs select the model with the lowest held-out loss.

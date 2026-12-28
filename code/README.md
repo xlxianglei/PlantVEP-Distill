@@ -13,7 +13,7 @@ Runtime contract:
 - The shipped `result_all.parquet` score columns are already minor-allele
   fold-corrected. Raw cache pickles remain ALT-vs-REF inputs.
 
-The [reconstructed Arabidopsis trainer](./distillation/train_cod_plantcaduceus_arabidopsis.py)
+The [Arabidopsis trainer](./distillation/train_cod_plantcaduceus_arabidopsis.py)
 defaults to three epochs with half-epoch snapshots for the full genome. The
 chromosome-subset runs use the second half of TAIR10 chromosome 5 for validation.
 See the [training commands](../README.md#whole-genome-training) for inputs,

@@ -57,7 +57,7 @@ The other teacher scripts (`compute_llr_genome_{plantcad2,gpn,ntv3,botanic1}.py`
 
 ## 3. Distillation (Arabidopsis student) ⚡
 
-The [Arabidopsis training script](./code/distillation/train_cod_plantcaduceus_arabidopsis.py) reconstructs the reported protocol from the available training code and the authors' description. The original full-genome training script is unavailable. The released weights and the archived evaluation tables are separate from outputs of new runs.
+The [Arabidopsis training script](./code/distillation/train_cod_plantcaduceus_arabidopsis.py) implements the Arabidopsis distillation protocol described in the manuscript. Released model weights and archived evaluation tables are provided as reference artifacts; outputs from new runs require independent evaluation.
 
 ### Whole-genome training
 

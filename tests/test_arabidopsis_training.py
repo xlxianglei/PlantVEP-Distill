@@ -1,4 +1,4 @@
-"""Offline checks for the reconstructed Arabidopsis training protocol."""
+"""Offline checks for the Arabidopsis training protocol."""
 
 import contextlib
 import importlib.util

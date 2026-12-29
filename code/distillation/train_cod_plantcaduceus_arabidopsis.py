@@ -2,9 +2,11 @@
 """
 train_plantcaduceus_ablation.py
 
-消融实验专用：支持按染色体组合训练，可选验证集、定步验证与早停。
-移除 JSON 依赖，所有超参数统一内置并支持通过命令行参数进行覆盖。
-支持通过 --chrs 参数指定训练使用的染色体组合。
+Ablation study script supporting training on selected chromosome combinations,
+optional validation, step-based validation, and early stopping.
+Hyperparameters are defined in the script and can be overridden via command-line
+arguments; no JSON configuration is required.
+Use --chrs to specify the chromosome combination for training.
 """
 
 import argparse
@@ -39,46 +41,46 @@ DEFAULT_OUTPUT_DIR = os.environ.get("PLANTVEP_ATH_TRAIN_OUTPUT", REPO + r'/temp/
 def parse_args():
     parser = argparse.ArgumentParser(description="Ablation study for PlantCaduceus_l28 co-distillation.")
     
-    # 基础路径与设备设置
-    parser.add_argument("--gpu", type=str, default=None, help="单卡模式指定 GPU")
+    # Basic path and device settings
+    parser.add_argument("--gpu", type=str, default=None, help="GPU for single-GPU mode")
     parser.add_argument("--model_path", type=str, default=DEFAULT_MODEL_PATH)
     parser.add_argument("--data_path", type=str, default=DEFAULT_DATA_PATH)
     parser.add_argument("--output_dir", type=str, default=DEFAULT_OUTPUT_DIR)
     
-    # 核心：消融实验染色体过滤参数
+    # Core: chromosome filtering for ablation studies
     parser.add_argument("--chrs", type=str, default="all", 
-                        help="指定训练使用的染色体，用逗号分隔，例如 '1', '1,2', '1,2,3', 'all'")
+                        help="Chromosomes for training, separated by commas, e.g. '1', '1,2', '1,2,3', or 'all'")
 
-    # 训练超参数 (原 JSON 配置集成)
-    parser.add_argument("--seed", type=int, default=113, help="全局随机种子")
-    parser.add_argument("--lr", type=float, default=2e-4, help="基础学习率")
-    parser.add_argument("--warmup_steps", type=int, default=1000, help="学习率预热步数")
-    parser.add_argument("--weight_decay", type=float, default=0.01, help="权重衰减")
-    parser.add_argument("--head_lr_mult", type=float, default=1.0, help="LM Head 学习率倍率")
+    # Training hyperparameters (integrated from the original JSON configuration)
+    parser.add_argument("--seed", type=int, default=113, help="Global random seed")
+    parser.add_argument("--lr", type=float, default=2e-4, help="Base learning rate")
+    parser.add_argument("--warmup_steps", type=int, default=1000, help="Number of learning rate warmup steps")
+    parser.add_argument("--weight_decay", type=float, default=0.01, help="Weight decay")
+    parser.add_argument("--head_lr_mult", type=float, default=1.0, help="LM head learning rate multiplier")
     
-    # 窗口构建参数
-    parser.add_argument("--window_size", type=int, default=512, help="训练窗口大小")
-    parser.add_argument("--stride_size", type=int, default=256, help="窗口滑动步长")
+    # Window construction settings
+    parser.add_argument("--window_size", type=int, default=512, help="Training window size")
+    parser.add_argument("--stride_size", type=int, default=256, help="Window stride")
     
-    # LLR 损失归一化参数
-    parser.add_argument("--mu_base", type=float, default=-3.147299, help="预测 LLR 的均值基准")
-    parser.add_argument("--mu_target", type=float, default=-2.736050, help="目标 LLR 的均值基准")
-    parser.add_argument("--sig", type=float, default=2.801774, help="LLR 标准化标准差")
+    # LLR loss normalization parameters
+    parser.add_argument("--mu_base", type=float, default=-3.147299, help="Mean baseline for predicted LLRs")
+    parser.add_argument("--mu_target", type=float, default=-2.736050, help="Mean baseline for target LLRs")
+    parser.add_argument("--sig", type=float, default=2.801774, help="Standard deviation for LLR normalization")
     
-    # 训练流程控制
-    parser.add_argument("--max_epochs", type=int, default=3, help="最大训练 epoch 数")
-    parser.add_argument("--val_chrs", type=str, default=None, help="验证集染色体，用逗号分隔；不传则不验证")
-    parser.add_argument("--eval_steps", type=int, default=0, help="每多少个 optimizer step 验证一次；0 表示不做定步验证")
-    parser.add_argument("--early_stopping_patience", type=int, default=0, help="验证 loss 连续多少次未提升后早停；0 表示不早停")
-    parser.add_argument("--early_stopping_min_delta", type=float, default=0.0, help="验证 loss 至少下降多少才算提升")
+    # Training workflow controls
+    parser.add_argument("--max_epochs", type=int, default=3, help="Maximum number of training epochs")
+    parser.add_argument("--val_chrs", type=str, default=None, help="Validation chromosomes, separated by commas; validation is disabled if omitted")
+    parser.add_argument("--eval_steps", type=int, default=0, help="Validation interval in optimizer steps; 0 disables step-based validation")
+    parser.add_argument("--early_stopping_patience", type=int, default=0, help="Consecutive validations without loss improvement before early stopping; 0 disables early stopping")
+    parser.add_argument("--early_stopping_min_delta", type=float, default=0.0, help="Minimum validation loss decrease required to count as an improvement")
 
-    # 硬件与加速参数
+    # Hardware and acceleration settings
     parser.add_argument("--batch_size", type=int, default=64)
     parser.add_argument("--grad_accum", type=int, default=1)
     parser.add_argument("--num_workers", type=int, default=4)
     parser.add_argument("--mixed_precision", type=str, default="bf16", choices=["no", "fp16", "bf16"])
-    parser.add_argument("--compile", action="store_true", help="启用 torch.compile")
-    parser.add_argument("--log_freq", type=int, default=100, help="日志打印频率(步数)")
+    parser.add_argument("--compile", action="store_true", help="Enable torch.compile")
+    parser.add_argument("--log_freq", type=int, default=100, help="Logging frequency (in steps)")
 
     return parser.parse_args()
 
@@ -114,7 +116,7 @@ def detect_nuc_token_ids(tokenizer):
                     nuc_token_ids[nuc] = int(encoded[0])
                     break
     if len(nuc_token_ids) != 4:
-        raise ValueError(f"碱基 token 不完整: {nuc_token_ids}")
+        raise ValueError(f"Incomplete nucleotide token set: {nuc_token_ids}")
     return nuc_token_ids
 
 
@@ -151,7 +153,7 @@ def split_decay_params(module):
 
 
 def setup_trainable_params(model, args):
-    """默认对整个模型进行全参数微调"""
+    """Fine-tune all model parameters by default."""
     for param in model.parameters():
         param.requires_grad = True
         
@@ -192,7 +194,7 @@ def build_stride_windows(data_dct, window_size=512, stride_size=256, source_segm
     filtered_out = 0
     
     for chrom in sorted(chr_to_starts.keys(), key=chrom_sort_key):
-        # 核心：染色体过滤逻辑
+        # Core: chromosome filtering logic
         if allowed_chrs is not None and chrom not in allowed_chrs:
             filtered_out += len(chr_to_starts[chrom])
             continue
@@ -231,7 +233,7 @@ def build_stride_windows(data_dct, window_size=512, stride_size=256, source_segm
 
     if is_main:
         chr_info = allowed_chrs if allowed_chrs else "All"
-        print(f"🔧 构建滑动窗口 (Chrs: {chr_info}): 成功提取 {len(records):,} 个，跳过跨缺口 {skipped:,} 个，因筛选剔除 {filtered_out:,} 个分段")
+        print(f"🔧 Building sliding windows (Chrs: {chr_info}): extracted {len(records):,}, skipped {skipped:,} across gaps, and filtered out {filtered_out:,} segments")
     return records
 
 
@@ -389,7 +391,7 @@ def validate(model, tokenizer, loader, accelerator, nuc_ids, mu_base, mu_target,
 def load_data_dict(data_path, is_main=True):
     setup_numpy_pickle_compat()
     if is_main:
-        print(f"📥 加载 LLR 数据: {data_path}")
+        print(f"📥 Loading LLR data: {data_path}")
     with open(data_path, "rb") as f:
         data_dct = pickle.load(f)
     return data_dct
@@ -424,7 +426,7 @@ def main():
     device = accelerator.device
     is_main = accelerator.is_main_process
 
-    # 动态处理输出目录，自动添加染色体标识
+    # Dynamically append a chromosome identifier to the output directory
     chr_suffix = "all" if args.chrs.lower() == "all" else args.chrs.replace(",", "_")
     output_dir = f"{args.output_dir}_chr_{chr_suffix}"
 
@@ -432,7 +434,7 @@ def main():
 
     if is_main:
         os.makedirs(output_dir, exist_ok=True)
-        # 将运行时的 args 转换为字典并保存，替代原始 config.json 的记录功能
+        # Save runtime args as a dictionary instead of the original config.json record
         args_dict = vars(args)
         with open(os.path.join(output_dir, "run_args.json"), "w") as f:
             json.dump(args_dict, f, indent=2, ensure_ascii=False)
@@ -457,7 +459,7 @@ def main():
     
     max_token_length = args.window_size + n_prefix + n_suffix
 
-    # 解析需要的染色体
+    # Parse the requested chromosomes
     allowed_chrs = None if args.chrs.lower() == "all" else args.chrs.split(",")
     val_allowed_chrs = None if args.val_chrs is None else args.val_chrs.split(",")
     has_validation = val_allowed_chrs is not None
@@ -472,7 +474,7 @@ def main():
     )
     
     if not train_windows:
-        raise RuntimeError(f"在指定的染色体 ({args.chrs}) 中未找到任何可训练窗口，请检查数据。")
+        raise RuntimeError(f"No trainable windows found for the specified chromosomes ({args.chrs}); check the data.")
 
     val_windows = []
     if has_validation:
@@ -480,7 +482,7 @@ def main():
         val_chr_set = set(val_allowed_chrs or [])
         overlap = sorted(train_chr_set & val_chr_set)
         if overlap:
-            raise RuntimeError(f"训练染色体和验证染色体存在重叠: {overlap}")
+            raise RuntimeError(f"Training and validation chromosomes overlap: {overlap}")
         val_windows = build_stride_windows(
             data_dct=data_dct,
             window_size=args.window_size,
@@ -490,7 +492,7 @@ def main():
             is_main=is_main,
         )
         if not val_windows:
-            raise RuntimeError(f"在指定的验证染色体 ({args.val_chrs}) 中未找到任何可验证窗口，请检查数据。")
+            raise RuntimeError(f"No validation windows found for the specified chromosomes ({args.val_chrs}); check the data.")
 
     train_ds = GenomeLLRWindowDataset(data_dct, train_windows, max_token_length, n_prefix, n_suffix)
     val_ds = GenomeLLRWindowDataset(data_dct, val_windows, max_token_length, n_prefix, n_suffix) if has_validation else None
@@ -552,7 +554,7 @@ def main():
             logging.info(message)
 
     log("=" * 80)
-    log(f"🚀 开始消融实验: 染色体组合 [{args.chrs}]")
+    log(f"🚀 Starting ablation study: chromosome combination [{args.chrs}]")
     log(f"   LR={args.lr}, Warmup={args.warmup_steps}, WinSize={args.window_size}, Stride={args.stride_size}")
     log(f"   output_dir={output_dir}")
     log(f"   max_epochs={max_epochs}, total_steps={total_steps}, batch_size={effective_batch} (Effective)")
@@ -561,7 +563,7 @@ def main():
         log(f"   val_chrs={args.val_chrs}, val_windows={len(val_windows):,}, eval_steps={args.eval_steps}")
         log(f"   early_stopping_patience={args.early_stopping_patience}, min_delta={args.early_stopping_min_delta}")
     else:
-        log("❗ 设置: 无验证集，无早停")
+        log("❗ Settings: no validation set or early stopping")
     log("=" * 80)
 
     t0 = time.time()
@@ -658,10 +660,10 @@ def main():
                         },
                     )
                     accelerator.wait_for_everyone()
-                    log(f"  ✅ 保存 best model: {best_dir}")
+                    log(f"  ✅ Saved best model: {best_dir}")
                 else:
                     if epoch == 1:
-                        log("  val 未提升，但第 1 个 epoch 尚未完整结束，暂不累计 early-stopping 计数")
+                        log("  Validation did not improve, but epoch 1 is incomplete; skipping the early-stopping increment")
                     else:
                         no_improve += 1
                         log(f"  no_improve={no_improve}/{args.early_stopping_patience}")
@@ -671,13 +673,13 @@ def main():
                             break
 
         elapsed_epoch = time.time() - epoch_t0
-        log(f"🏁 Epoch {epoch}/{max_epochs} 完成: train_loss={last_train_loss:.5f}  step={global_step}  耗时={elapsed_epoch:.0f}s")
+        log(f"🏁 Epoch {epoch}/{max_epochs} complete: train_loss={last_train_loss:.5f}  step={global_step}  elapsed={elapsed_epoch:.0f}s")
 
         if stop_training:
             break
 
     elapsed = time.time() - t0
-    log(f"🏁 训练完成: train_loss={last_train_loss:.5f}  step={global_step}  总耗时={elapsed:.0f}s")
+    log(f"🏁 Training complete: train_loss={last_train_loss:.5f}  step={global_step}  total_elapsed={elapsed:.0f}s")
     if has_validation:
         log(f"   best_val_loss={best_val:.5f}, best_model={best_dir}")
 
@@ -699,7 +701,7 @@ def main():
         },
     )
     accelerator.wait_for_everyone()
-    log(f"💾 最终模型已保存至 → {final_dir}")
+    log(f"💾 Final model saved to → {final_dir}")
 
 if __name__ == "__main__":
     main()

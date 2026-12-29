@@ -2,14 +2,14 @@
 """
 compute_llr_genome_plantcad2.py
 
-使用 PlantCAD2-Small-l24-d0768 模型对拟南芥基因组计算全基因组 LLR。
-8192bp 窗口, 非重叠, 支持多卡并行 (accelerate)。
+Compute genome-wide LLR for the Arabidopsis genome using the PlantCAD2-Small-l24-d0768 model.
+Uses non-overlapping 8192bp windows and supports multi-GPU parallelism (accelerate).
 
-=== 用法 ===
-# 单卡
+=== Usage ===
+# Single GPU
 python compute_llr_genome_plantcad2.py --gpu 0
 
-# 多卡
+# Multiple GPUs
 accelerate launch --num_processes=2 compute_llr_genome_plantcad2.py --batch_size 16
 """
 
@@ -34,7 +34,7 @@ from accelerate.utils import gather_object
 NUC_ORDER = ['A', 'C', 'G', 'T']
 
 # ============================================================================
-# 参数解析
+# Argument parsing
 # ============================================================================
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -51,7 +51,7 @@ def parse_args():
     parser.add_argument('--stride', type=int, default=8192)
 
     parser.add_argument('--batch_size', type=int, default=1,
-                        help="每张 GPU 的 batch size (8192bp 长序列, 建议 4-16)")
+                        help="Batch size per GPU (8192bp sequences; 4-16 recommended)")
     parser.add_argument('--num_workers', type=int, default=8)
     parser.add_argument('--gpu', type=str, default=None)
 
@@ -62,7 +62,7 @@ def parse_args():
 
 
 # ============================================================================
-# FASTA 缓存
+# FASTA cache
 # ============================================================================
 _fasta_cache = {}
 
@@ -109,7 +109,7 @@ class GenomeLLRDataset(Dataset):
 
 
 # ============================================================================
-# 片段构建
+# Segment construction
 # ============================================================================
 def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=None):
     fasta = Fasta(fasta_path, as_raw=True, sequence_always_upper=True, rebuild=False)
@@ -119,7 +119,7 @@ def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=Non
         chr_list = [c.strip() for c in chromosomes.split(',')]
         chr_names = [c for c in chr_names if c in chr_list]
         if not chr_names:
-            print("❌ 指定的染色体未在 FASTA 中找到"); sys.exit(1)
+            print("❌ None of the specified chromosomes were found in the FASTA"); sys.exit(1)
 
     segments = []
     genome_info = {}
@@ -158,7 +158,7 @@ def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=Non
 
 
 # ============================================================================
-# Tokenizer 诊断
+# Tokenizer diagnostics
 # ============================================================================
 def inspect_tokenizer(tokenizer, is_main=True):
     vocab = tokenizer.get_vocab()
@@ -175,9 +175,9 @@ def inspect_tokenizer(tokenizer, is_main=True):
                     enc = tokenizer.encode(trial, add_special_tokens=False)
                     if len(enc) == 1:
                         nuc_token_ids[nuc] = enc[0]; break
-    assert len(nuc_token_ids) == 4, f"碱基 token 不完整: {nuc_token_ids}"
+    assert len(nuc_token_ids) == 4, f"Incomplete nucleotide tokens: {nuc_token_ids}"
     if is_main:
-        print(f"✅ 碱基 token: {nuc_token_ids}")
+        print(f"✅ Nucleotide tokens: {nuc_token_ids}")
     return nuc_token_ids
 
 
@@ -193,7 +193,7 @@ def detect_special_tokens(tokenizer, is_main=True):
             break
     n_suffix = (len(with_sp) - len(without_sp)) - n_prefix
     if is_main:
-        print(f"🔍 特殊 token: 前缀={n_prefix}, 后缀={n_suffix}")
+        print(f"🔍 Special tokens: prefix={n_prefix}, suffix={n_suffix}")
     return n_prefix, n_suffix
 
 
@@ -203,7 +203,7 @@ def detect_lowercase(tokenizer):
 
 
 # ============================================================================
-# LLR 计算
+# LLR computation
 # ============================================================================
 def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix, seq_bp_lens):
     device = logits.device
@@ -245,7 +245,7 @@ def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix, seq_
 
 
 # ============================================================================
-# 主函数
+# Main function
 # ============================================================================
 def main():
     args = parse_args()
@@ -259,24 +259,24 @@ def main():
     is_main = accelerator.is_main_process
 
     if is_main:
-        print(f"🚀 Device: {accelerator.device}, 进程数: {accelerator.num_processes}")
-        print(f"📥 加载模型: {args.model_path}")
+        print(f"🚀 Device: {accelerator.device}, processes: {accelerator.num_processes}")
+        print(f"📥 Loading model: {args.model_path}")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model_path, trust_remote_code=True)
     model = AutoModelForMaskedLM.from_pretrained(args.model_path, trust_remote_code=True)
     model.eval()
 
     if is_main:
-        print(f"✅ 参数量: {sum(p.numel() for p in model.parameters()):,}")
+        print(f"✅ Parameters: {sum(p.numel() for p in model.parameters()):,}")
 
     nuc_token_ids = inspect_tokenizer(tokenizer, is_main)
     n_prefix, n_suffix = detect_special_tokens(tokenizer, is_main)
     use_lowercase = detect_lowercase(tokenizer)
     if is_main:
-        print(f"🔤 Tokenizer 需要小写: {use_lowercase}")
+        print(f"🔤 Tokenizer requires lowercase input: {use_lowercase}")
 
     if is_main:
-        print(f"\n📂 构建片段: {args.genome_fasta}")
+        print(f"\n📂 Building segments: {args.genome_fasta}")
     segments, genome_info = build_segments(
         args.genome_fasta, args.window_size, args.stride,
         args.max_n_ratio, args.chromosomes
@@ -284,7 +284,7 @@ def main():
     if is_main:
         for name, length in genome_info.items():
             print(f"   {name}: {length:>12,} bp")
-        print(f"   总片段数: {len(segments)} (窗口={args.window_size}, 步长={args.stride})")
+        print(f"   Total segments: {len(segments)} (window={args.window_size}, stride={args.stride})")
 
     dataset = GenomeLLRDataset(args.genome_fasta, tokenizer, segments, use_lowercase)
     loader = DataLoader(
@@ -298,7 +298,7 @@ def main():
     if is_main:
         print(f"📦 batch_size={args.batch_size}/GPU × {accelerator.num_processes} GPUs")
 
-    # ------ 推理 ------
+    # ------ Inference ------
     local_results = {}
     fasta_for_seq = Fasta(
         str(Path(args.genome_fasta).resolve()),
@@ -307,7 +307,7 @@ def main():
 
     total_start = time.time()
     if is_main:
-        print(f"\n🔥 开始推理...")
+        print(f"\n🔥 Starting inference...")
 
     with torch.inference_mode():
         for batch in tqdm(loader, desc="Computing LLR (PlantCAD2)", disable=not is_main):
@@ -343,21 +343,21 @@ def main():
                     }
             except RuntimeError as e:
                 if "out of memory" in str(e).lower():
-                    print(f"\n⚠️  [GPU {accelerator.process_index}] OOM! 减小 --batch_size")
+                    print(f"\n⚠️  [GPU {accelerator.process_index}] OOM! Reduce --batch_size")
                     torch.cuda.empty_cache(); gc.collect()
                 else:
-                    print(f"\n❌ [GPU {accelerator.process_index}] 错误: {e}")
+                    print(f"\n❌ [GPU {accelerator.process_index}] Error: {e}")
 
     fasta_for_seq.close()
 
-    # ------ 收集 & 保存 ------
+    # ------ Gather and save ------
     accelerator.wait_for_everyone()
     os.makedirs(args.output_dir, exist_ok=True)
     model_name = os.path.basename(os.path.normpath(args.model_path))
     
-    # 每个进程独立保存
+    # Save results independently for each process
     output_path = os.path.join(args.output_dir, f"{model_name}_llrs_rank{accelerator.process_index}.pkl")
-    print(f"\n💾 [GPU {accelerator.process_index}] 保存 {len(local_results)} 个片段 → {output_path}")
+    print(f"\n💾 [GPU {accelerator.process_index}] Saving {len(local_results)} segments → {output_path}")
     with open(output_path, 'wb') as f:
         pickle.dump(local_results, f, protocol=pickle.HIGHEST_PROTOCOL)
 
@@ -367,9 +367,9 @@ def main():
         total_time = time.time() - total_start
 
         print(f"\n{'=' * 60}")
-        print(f"✅ 完成! 分进程已保存")
-        print(f"   GPU 数: {accelerator.num_processes}")
-        print(f"   耗时: {total_time:.1f}s")
+        print(f"✅ Complete! Results saved by process")
+        print(f"   GPUs: {accelerator.num_processes}")
+        print(f"   Elapsed time: {total_time:.1f}s")
         print(f"{'=' * 60}")
 
         meta = {
@@ -386,15 +386,15 @@ def main():
 
 
 """
-# 使用示例
+# Usage examples
 
-# 单卡
+# Single GPU
 python compute_llr_genome_plantcad2.py --gpu 0
 
-# 多卡
+# Multiple GPUs
 CUDA_VISIBLE_DEVICES=0,1 accelerate launch --num_processes=2 compute_llr_genome_plantcad2.py
 
-# 自定义 batch size (8192bp 吃显存, 建议 4-16)
+# Custom batch size (8192bp sequences require substantial GPU memory; 4-16 recommended)
 accelerate launch --num_processes=2 compute_llr_genome_plantcad2.py --batch_size 4
 """
 

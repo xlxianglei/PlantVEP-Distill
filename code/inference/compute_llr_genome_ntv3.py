@@ -2,9 +2,9 @@
 """
 compute_llr_genome_ntv3.py
 
-使用 NTv3 模型对序列计算全基因组 LLR。
-支持多卡并行 (accelerate)。
-长度 8192bp，不重叠 (stride=8192)
+Compute genome-wide LLR for sequences using the NTv3 model.
+Supports multi-GPU parallelism (accelerate).
+Uses non-overlapping 8192bp windows (stride=8192).
 """
 
 import os
@@ -26,7 +26,7 @@ from datetime import timedelta
 
 
 # ============================================================================
-# 参数解析
+# Argument parsing
 # ============================================================================
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -47,7 +47,7 @@ def parse_args():
     parser.add_argument('--batch_size', type=int, default=8)
     parser.add_argument('--num_workers', type=int, default=8)
     parser.add_argument('--gpu', type=str, default=None,
-                        help="单卡模式指定 GPU, 多卡模式由 accelerate 控制")
+                        help="GPU index for single-GPU mode; multi-GPU execution is managed by accelerate")
 
     parser.add_argument('--chromosomes', type=str, default='1,2,3,4,5',)
     parser.add_argument('--max_n_ratio', type=float, default=0.8)
@@ -56,13 +56,13 @@ def parse_args():
 
 
 # ============================================================================
-# 常量
+# Constants
 # ============================================================================
 NUC_ORDER = ['A', 'C', 'G', 'T']
 
 
 # ============================================================================
-# 进程级 FASTA 句柄缓存
+# Process-level FASTA handle cache
 # ============================================================================
 _fasta_cache = {}
 
@@ -110,7 +110,7 @@ class GenomeLLRDataset(Dataset):
 
 
 # ============================================================================
-# 片段构建
+# Segment construction
 # ============================================================================
 def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=None):
     fasta = Fasta(fasta_path, as_raw=True, sequence_always_upper=True, rebuild=False)
@@ -120,7 +120,7 @@ def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=Non
         chr_list = [c.strip() for c in chromosomes.split(',')]
         chr_names = [c for c in chr_names if c in chr_list]
         if not chr_names:
-            print("❌ 指定的染色体未在 FASTA 中找到")
+            print("❌ None of the specified chromosomes were found in the FASTA")
             sys.exit(1)
 
     segments = []
@@ -162,7 +162,7 @@ def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=Non
 
 
 # ============================================================================
-# Tokenizer 诊断
+# Tokenizer diagnostics
 # ============================================================================
 def inspect_tokenizer(tokenizer):
     vocab = tokenizer.get_vocab()
@@ -178,7 +178,7 @@ def inspect_tokenizer(tokenizer):
                 enc = tokenizer.encode(nuc, add_special_tokens=False)
                 if len(enc) == 1:
                     nuc_token_ids[nuc] = enc[0]
-    assert len(nuc_token_ids) == 4, f"碱基 token 不完整: {nuc_token_ids}"
+    assert len(nuc_token_ids) == 4, f"Incomplete nucleotide tokens: {nuc_token_ids}"
     return nuc_token_ids
 
 
@@ -196,7 +196,7 @@ def detect_special_tokens(tokenizer):
 
 
 # ============================================================================
-# LLR 计算
+# LLR computation
 # ============================================================================
 def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix, seq_bp_lens):
     device = logits.device
@@ -242,38 +242,38 @@ def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix, seq_
 
 
 # ============================================================================
-# 主函数
+# Main function
 # ============================================================================
 def main():
     args = parse_args()
 
-    # 单卡模式: 设置 CUDA_VISIBLE_DEVICES
+    # Single-GPU mode: set CUDA_VISIBLE_DEVICES
     if args.gpu is not None:
         os.environ["CUDA_VISIBLE_DEVICES"] = args.gpu
 
-    # 将 NTv3 源码加入系统路径并导入
+    # Add the NTv3 source directory to sys.path and import its modules
     sys.path.append(args.ntv3_code_dir)
     try:
         from tokenization_ntv3 import NTv3Tokenizer
         from modeling_ntv3_pretrained import NTv3PreTrained
     except ImportError as e:
-        print(f"❌ 无法从 {args.ntv3_code_dir} 导入 NTv3 模块: {e}")
+        print(f"❌ Failed to import NTv3 modules from {args.ntv3_code_dir}: {e}")
         sys.exit(1)
 
-    # 初始化 accelerator (自动检测单卡/多卡)
+    # Initialize accelerator (automatically detects single-/multi-GPU execution)
     kwargs = InitProcessGroupKwargs(timeout=timedelta(seconds=86400))
     accelerator = Accelerator(mixed_precision="fp16", kwargs_handlers=[kwargs])
     device = accelerator.device
     is_main = accelerator.is_main_process
 
     if is_main:
-        print(f"🚀 Device: {device}, 进程数: {accelerator.num_processes}")
+        print(f"🚀 Device: {device}, processes: {accelerator.num_processes}")
 
     # ------------------------------------------------------------------
-    # 1. 加载模型
+    # 1. Load model
     # ------------------------------------------------------------------
     if is_main:
-        print(f"📥 加载 NTv3 模型: {args.model_path}")
+        print(f"📥 Loading NTv3 model: {args.model_path}")
     
     tokenizer = NTv3Tokenizer.from_pretrained(args.model_path, local_files_only=True)
     # NTv3 tokenizer config specifically
@@ -284,22 +284,22 @@ def main():
     model.eval()
 
     if is_main:
-        print(f"✅ 参数量: {sum(p.numel() for p in model.parameters()):,}")
+        print(f"✅ Parameters: {sum(p.numel() for p in model.parameters()):,}")
 
     # ------------------------------------------------------------------
-    # 2. 诊断
+    # 2. Diagnostics
     # ------------------------------------------------------------------
     nuc_token_ids = inspect_tokenizer(tokenizer)
     n_prefix, n_suffix = detect_special_tokens(tokenizer)
     if is_main:
-        print(f"✅ 碱基 token: {nuc_token_ids}")
-        print(f"🔍 特殊 token: 前缀={n_prefix}, 后缀={n_suffix}")
+        print(f"✅ Nucleotide tokens: {nuc_token_ids}")
+        print(f"🔍 Special tokens: prefix={n_prefix}, suffix={n_suffix}")
 
     # ------------------------------------------------------------------
-    # 3. 构建片段 (所有进程都需要完整的 segments 列表来对齐索引)
+    # 3. Build segments (all processes need the complete segments list for index alignment)
     # ------------------------------------------------------------------
     if is_main:
-        print(f"\n📂 构建片段: {args.genome_fasta}")
+        print(f"\n📂 Building segments: {args.genome_fasta}")
     segments, genome_info = build_segments(
         args.genome_fasta, args.window_size, args.stride,
         args.max_n_ratio, args.chromosomes
@@ -307,10 +307,10 @@ def main():
     if is_main:
         for name, length in genome_info.items():
             print(f"   {name}: {length:>12,} bp")
-        print(f"   总片段数: {len(segments)} (窗口={args.window_size}, 步长={args.stride})")
+        print(f"   Total segments: {len(segments)} (window={args.window_size}, stride={args.stride})")
 
     # ------------------------------------------------------------------
-    # 4. Dataset + DataLoader (accelerator 自动分片)
+    # 4. Dataset + DataLoader (automatic sharding by accelerator)
     # ------------------------------------------------------------------
     dataset = GenomeLLRDataset(
         fasta_path=args.genome_fasta,
@@ -329,16 +329,16 @@ def main():
         persistent_workers=args.num_workers > 0,
     )
 
-    # accelerate 自动处理: 模型分发到各 GPU, DataLoader 自动分片
+    # accelerate automatically distributes the model across GPUs and shards the DataLoader
     model, loader = accelerator.prepare(model, loader)
 
     if is_main:
         print(f"📦 DataLoader: batch_size={args.batch_size}/GPU × {accelerator.num_processes} GPUs")
 
     # ------------------------------------------------------------------
-    # 5. 推理 (每个进程处理自己分到的数据)
+    # 5. Inference (each process handles its assigned shard)
     # ------------------------------------------------------------------
-    local_results = {}  # 本进程计算的结果
+    local_results = {}  # Results computed by this process
     fasta_for_seq = Fasta(
         str(Path(args.genome_fasta).resolve()),
         as_raw=True, sequence_always_upper=True, rebuild=False
@@ -346,7 +346,7 @@ def main():
 
     total_start = time.time()
     if is_main:
-        print(f"\n🔥 开始推理 NTv3...")
+        print(f"\n🔥 Starting NTv3 inference...")
 
     with torch.inference_mode():
         for batch in tqdm(loader, desc="Computing LLR (NTv3)",
@@ -387,29 +387,29 @@ def main():
 
             except RuntimeError as e:
                 if "out of memory" in str(e).lower():
-                    print(f"\n⚠️  [GPU {accelerator.process_index}] OOM! 减小 --batch_size")
+                    print(f"\n⚠️  [GPU {accelerator.process_index}] OOM! Reduce --batch_size")
                     torch.cuda.empty_cache()
                     gc.collect()
                 else:
-                    print(f"\n❌ [GPU {accelerator.process_index}] 错误: {e}")
+                    print(f"\n❌ [GPU {accelerator.process_index}] Error: {e}")
 
     fasta_for_seq.close()
 
     # ------------------------------------------------------------------
-    # 6. 分别保存各进程结果 (修改为自动拼接前缀格式)
+    # 6. Save results separately for each process (automatically assembled prefix format)
     # ------------------------------------------------------------------
     accelerator.wait_for_everyone()
     os.makedirs(args.output_dir, exist_ok=True)
     
-    # 提取模型名称和基因组名称 (如 ath)
+    # Extract model and genome names (e.g., ath)
     model_name = os.path.basename(os.path.normpath(args.model_path))
     genome_name = Path(args.genome_fasta).stem 
     
-    # 【核心修改处】：拼接出类似 NTv3_8M_pre_ath_8192bp 的前缀
+    # Core change: construct a prefix such as NTv3_8M_pre_ath_8192bp
     save_prefix = f"{model_name}_{genome_name}_{args.window_size}bp"
     
     output_path = os.path.join(args.output_dir, f"{save_prefix}_llrs_rank{accelerator.process_index}.pkl")
-    print(f"\n💾 [GPU {accelerator.process_index}] 保存 {len(local_results)} 个片段 → {output_path}")
+    print(f"\n💾 [GPU {accelerator.process_index}] Saving {len(local_results)} segments → {output_path}")
     with open(output_path, 'wb') as f:
         pickle.dump(local_results, f, protocol=pickle.HIGHEST_PROTOCOL)
 
@@ -419,9 +419,9 @@ def main():
         total_time = time.time() - total_start
         
         print(f"\n{'=' * 60}")
-        print(f"✅ 完成! 各进程独立保存数据")
-        print(f"   GPU 数: {accelerator.num_processes}")
-        print(f"   耗时: {total_time:.1f}s")
+        print(f"✅ Complete! Results saved independently by each process")
+        print(f"   GPUs: {accelerator.num_processes}")
+        print(f"   Elapsed time: {total_time:.1f}s")
         print(f"{'=' * 60}")
 
         meta = {

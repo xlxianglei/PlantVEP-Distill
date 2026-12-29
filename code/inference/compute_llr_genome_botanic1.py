@@ -2,19 +2,22 @@
 """
 compute_llr_genome_botanic1.py
 
-用 Botanic1-S (318M, BiMamba2, 单核苷酸 tokenizer) 算拟南芥全基因组 LLR。
-8192bp 非重叠窗口, 支持 accelerate 多卡。改编自
-compute_llr_genome_planthelixseek.py, 保持与现有 18 个分数列一致的
-"不掩码单次前向" 口径:
+Compute genome-wide LLR for Arabidopsis using Botanic1-S (318M, BiMamba2,
+single-nucleotide tokenizer).
+Uses non-overlapping 8192bp windows and supports multi-GPU execution with
+accelerate. Adapted from compute_llr_genome_planthelixseek.py, using the same
+"unmasked single-forward" convention as the existing 18 score columns:
 
-    log_probs = log_softmax(logits, dim=-1)      # 全词表
+    log_probs = log_softmax(logits, dim=-1)      # Full vocabulary
     LLR[i, alt] = log P(alt | context) - log P(ref_i | context)
 
-⚠️ 口径: Botanic1 官方 zero_shot_llr.py 用 masked-marginal (每个变异 mask 后
-前向), 对全基因组稠密张量不可行。本脚本改用不掩码单次前向以与既有 teacher 同
-尺度 —— 因此本列**不可**与论文报告的 AUROC 0.711 直接对照。
+⚠️ Convention: Botanic1's official zero_shot_llr.py uses masked-marginal scoring
+(a forward pass after masking each variant), which is infeasible for dense
+whole-genome tensors. This script instead uses an unmasked single forward pass
+to match the scale of the existing teachers; therefore, this column **must not**
+be directly compared with the AUROC 0.711 reported in the paper.
 
-用法:
+Usage:
   python compute_llr_genome_botanic1.py --model_path <path> --probe
   python compute_llr_genome_botanic1.py --model_path <path> --gpu 0 --self_test
   python compute_llr_genome_botanic1.py --model_path <path> --gpu 0 \
@@ -49,7 +52,7 @@ DEFAULT_GENOME = ('/root/private_data/xlxiang/MTEDF/huggingface/'
 DEFAULT_OUTDIR = ('/root/private_data/xlxiang/MTEDF/github/experiments/'
                   'arabidopsis_vep/results/Botanic1-S_ath_8192bp')
 
-# 允许写盘的根目录白名单 (绝对路径, 末尾带分隔符)
+# Whitelist of root directories permitted for writes (absolute paths with trailing separators)
 ALLOWED_OUTPUT_ROOTS = (
     '/root/private_data/xlxiang/MTEDF/',
     '/tmp/',
@@ -57,32 +60,32 @@ ALLOWED_OUTPUT_ROOTS = (
 
 
 def resolve_out_dir(user_dir):
-    """校验并创建输出目录, 返回 resolve 后的 Path。
+    """Validate and create the output directory, returning the resolved Path.
 
-    user_dir 来自 --output_dir。要求: 是绝对路径、不含 '..'、且 resolve 后
-    落在 ALLOWED_OUTPUT_ROOTS 之内。
+    user_dir comes from --output_dir. It must be absolute, contain no '..', and
+    resolve to a location within ALLOWED_OUTPUT_ROOTS.
     """
     if '..' in Path(user_dir).parts:
-        raise ValueError("输出目录不允许包含 '..': %r" % user_dir)
+        raise ValueError("Output directory must not contain '..': %r" % user_dir)
     p = Path(user_dir)
     if not p.is_absolute():
-        raise ValueError("输出目录必须是绝对路径: %r" % user_dir)
+        raise ValueError("Output directory must be absolute: %r" % user_dir)
     real = p.resolve()
     real_s = str(real) + os.sep
     if not any(real_s.startswith(root) for root in ALLOWED_OUTPUT_ROOTS):
-        raise ValueError("输出目录不在允许的根目录内: %s" % real)
+        raise ValueError("Output directory is outside the allowed roots: %s" % real)
     real.mkdir(parents=True, exist_ok=True)
     return real
 
 
 def out_file(out_dir, filename):
-    """在已校验的 out_dir 下定位一个纯文件名, 拒绝任何目录成分。"""
+    """Resolve a plain filename under the validated out_dir, rejecting directory components."""
     name = str(filename)
     if name != os.path.basename(name) or name in ("", ".", ".."):
-        raise ValueError("非法输出文件名: %r" % name)
+        raise ValueError("Invalid output filename: %r" % name)
     target = out_dir / name
     if target.parent != out_dir:
-        raise ValueError("拒绝写到 out_dir 之外: %s" % target)
+        raise ValueError("Refusing to write outside out_dir: %s" % target)
     return target
 
 
@@ -94,21 +97,21 @@ def parse_args():
     p.add_argument('--output_dir', type=str, default=DEFAULT_OUTDIR)
     p.add_argument('--window_size', type=int, default=8192)
     p.add_argument('--stride', type=int, default=8192,
-                   help="下游 ensemble 假设非重叠, 请保持 == window_size")
+                   help="Downstream ensemble assumes non-overlapping windows; keep == window_size")
     p.add_argument('--batch_size', type=int, default=1,
-                   help="每张 GPU 的 batch size (8192 上下文, 24GB 先试 1)")
+                   help="Batch size per GPU (8192bp context; start with 1 on 24GB)")
     p.add_argument('--num_workers', type=int, default=4)
     p.add_argument('--gpu', type=str, default=None)
     p.add_argument('--chromosomes', type=str, default='1,2,3,4,5')
     p.add_argument('--max_n_ratio', type=float, default=0.8)
     p.add_argument('--precision', type=str, default='fp32',
                    choices=['fp32', 'fp16', 'bf16'],
-                   help="Botanic1 官方实现纯 fp32; 默认不启用混合精度")
+                   help="The official Botanic1 implementation uses fp32 only; mixed precision is disabled by default")
     p.add_argument('--limit_segments', type=int, default=None)
     p.add_argument('--probe', action='store_true',
-                   help="只加载模型并打印架构/tokenizer 诊断")
+                   help="Load the model only and print architecture/tokenizer diagnostics")
     p.add_argument('--self_test', action='store_true',
-                   help="小序列数值断言 + 8192bp 吞吐基准")
+                   help="Numerical assertions on a short sequence + 8192bp throughput benchmark")
     return p.parse_args()
 
 
@@ -128,13 +131,15 @@ def normalize_dna_sequence(sequence):
 
 
 # ============================================================================
-# 模型 / tokenizer 加载
+# Model / tokenizer loading
 # ============================================================================
 def _patch_dynamic_module_cache(model_path, is_main=True):
-    """把本地模型目录下所有 .py 同步进 trust_remote_code 动态模块缓存。
+    """Synchronize all .py files from the local model directory into the
+    trust_remote_code dynamic module cache.
 
-    transformers 的 get_relative_import_files 只解析入口模块直接 import 的
-    相对模块, 间接依赖不会被复制, 加载时报 FileNotFoundError。幂等。
+    transformers' get_relative_import_files only parses relative modules directly
+    imported by the entry module; indirect dependencies are not copied, causing
+    FileNotFoundError during loading. Idempotent.
     """
     try:
         from transformers.utils import HF_MODULES_CACHE
@@ -159,7 +164,7 @@ def _patch_dynamic_module_cache(model_path, is_main=True):
             shutil.copy2(f, target)
             copied.append(f.name)
     if copied and is_main:
-        print("🔧 已补齐动态模块缓存 %s: %s" % (dst, ', '.join(copied)))
+        print("🔧 Synchronized dynamic module cache %s: %s" % (dst, ', '.join(copied)))
 
 
 def _load_model_and_tokenizer(model_path, is_main=True, probe=False):
@@ -178,20 +183,20 @@ def _load_model_and_tokenizer(model_path, is_main=True, probe=False):
         try:
             model = cls.from_pretrained(model_path, trust_remote_code=True)
             if is_main:
-                print("✅ 用 %s 加载成功" % cls_name)
+                print("✅ Loaded successfully with %s" % cls_name)
             break
         except Exception as e:                       # noqa: BLE001
             errs.append("%s: %s: %s" % (cls_name, type(e).__name__, str(e)[:180]))
             if is_main:
-                print("⚠️  %s 失败: %s" % (cls_name, type(e).__name__))
+                print("⚠️  %s failed: %s" % (cls_name, type(e).__name__))
     if model is None:
-        raise RuntimeError("模型加载失败:\n  " + "\n  ".join(errs))
+        raise RuntimeError("Model loading failed:\n  " + "\n  ".join(errs))
 
     model.eval()
     if is_main:
         n = sum(p.numel() for p in model.parameters())
-        print("✅ 参数量: {:,}".format(n))
-        print("✅ 权重 dtype: %s" % next(model.parameters()).dtype)
+        print("✅ Parameters: {:,}".format(n))
+        print("✅ Weight dtype: %s" % next(model.parameters()).dtype)
 
     if probe:
         _probe_report(model, tokenizer)
@@ -203,8 +208,8 @@ def _probe_report(model, tokenizer):
     print("PROBE: tokenizer")
     print("=" * 60)
     vocab = tokenizer.get_vocab()
-    print("词表大小: %d" % len(vocab))
-    print("词表内容: %s" % sorted(vocab.items(), key=lambda kv: kv[1]))
+    print("Vocabulary size: %d" % len(vocab))
+    print("Vocabulary contents: %s" % sorted(vocab.items(), key=lambda kv: kv[1]))
     print("all_special_tokens: %s" % tokenizer.all_special_tokens)
     for s in ["ACGT", "acgt"]:
         ws = tokenizer.encode(s, add_special_tokens=True)
@@ -213,39 +218,39 @@ def _probe_report(model, tokenizer):
         print("            without_sp=%s %s" % (wo, tokenizer.convert_ids_to_tokens(wo)))
 
     print("\n" + "=" * 60)
-    print("PROBE: model 结构")
+    print("PROBE: model architecture")
     print("=" * 60)
     names = [n for n, _ in model.named_modules()]
-    print("顶层模块: %s" % [n for n in names if '.' not in n])
+    print("Top-level modules: %s" % [n for n in names if '.' not in n])
     for kw in ("head", "lm", "logit", "score", "embed"):
         hit = [n for n in names if kw in n.lower()][:12]
         if hit:
-            print("  含 %r: %s" % (kw, hit))
-    print("公开方法: %s" % [m for m in dir(model)
+            print("  Containing %r: %s" % (kw, hit))
+    print("Public methods: %s" % [m for m in dir(model)
                             if not m.startswith('_')
                             and callable(getattr(model, m, None))][:40])
 
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     model.to(dev)
     ids = tokenizer.encode("ACGTACGTACGT", add_special_tokens=True)
-    print("\n试前向 input_ids=%s len=%d" % (ids, len(ids)))
+    print("\nTrial forward input_ids=%s len=%d" % (ids, len(ids)))
     with torch.inference_mode():
         try:
             out = model(input_ids=torch.tensor([ids], device=dev))
-            print("forward OK, 输出类型: %s" % type(out).__name__)
+            print("forward OK, output type: %s" % type(out).__name__)
             if getattr(out, "logits", None) is not None:
                 print("  logits shape: %s" % (tuple(out.logits.shape),))
             elif isinstance(out, dict):
                 print("  dict keys: %s" % list(out.keys()))
             else:
-                print("  字段: %s" % [a for a in dir(out) if not a.startswith('_')][:25])
+                print("  Fields: %s" % [a for a in dir(out) if not a.startswith('_')][:25])
         except Exception as e:                       # noqa: BLE001
-            print("forward 失败: %s %s" % (type(e).__name__, str(e)[:400]))
-    print("\nPROBE 完成。请据此确认 forward_logits / 前后缀切法。")
+            print("forward failed: %s %s" % (type(e).__name__, str(e)[:400]))
+    print("\nPROBE complete. Use this to confirm forward_logits / prefix-suffix slicing.")
 
 
 def forward_logits(model, input_ids):
-    """取词表维 logits。兼容 dataclass / dict / 仅有 hidden states。"""
+    """Return vocabulary logits. Supports dataclass, dict, and hidden-state-only outputs."""
     out = model(input_ids=input_ids)
     if getattr(out, "logits", None) is not None:
         return out.logits
@@ -259,7 +264,7 @@ def forward_logits(model, input_ids):
                 hidden = out.get("last_hidden_state")
             if hidden is not None:
                 return head(hidden)
-    raise RuntimeError("取不到 logits —— 先跑 --probe 查明 LM head 的取法")
+    raise RuntimeError("Could not obtain logits — run --probe first to determine how to access the LM head")
 
 
 def inspect_tokenizer(tokenizer, is_main=True):
@@ -278,9 +283,9 @@ def inspect_tokenizer(tokenizer, is_main=True):
                     if len(enc) == 1:
                         nuc_token_ids[nuc] = enc[0]
                         break
-    assert len(nuc_token_ids) == 4, "碱基 token 不完整: %s" % nuc_token_ids
+    assert len(nuc_token_ids) == 4, "Incomplete nucleotide tokens: %s" % nuc_token_ids
     if is_main:
-        print("✅ 碱基 token: %s" % nuc_token_ids)
+        print("✅ Nucleotide tokens: %s" % nuc_token_ids)
     return nuc_token_ids
 
 
@@ -290,7 +295,7 @@ def detect_lowercase(tokenizer):
 
 
 def detect_special_tokens(tokenizer, use_lowercase=False, is_main=True):
-    """探测 add_special_tokens=True 引入的前/后缀 token 数 (逐 token 复核)。"""
+    """Detect prefix/suffix token counts introduced by add_special_tokens=True (verified token by token)."""
     test_seq = "acgt" if use_lowercase else "ACGT"
     toks = tokenizer.convert_ids_to_tokens(
         tokenizer.encode(test_seq, add_special_tokens=True))
@@ -310,13 +315,13 @@ def detect_special_tokens(tokenizer, use_lowercase=False, is_main=True):
         else:
             break
     if is_main:
-        print("🔍 特殊 token: 前缀=%d, 后缀=%d (with_sp=%s, without_sp=%d tokens)"
+        print("🔍 Special tokens: prefix=%d, suffix=%d (with_sp=%s, without_sp=%d tokens)"
               % (n_prefix, n_suffix, toks, len(without_sp)))
     return n_prefix, n_suffix
 
 
 # ============================================================================
-# 片段构建 (与既有 teacher 逐行一致: 末尾短片段向前滑动补齐, 不 zero-padding)
+# Segment construction (matches existing teachers: slide the final short segment backward to fill it; no zero-padding)
 # ============================================================================
 def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=None):
     fasta = Fasta(fasta_path, as_raw=True, sequence_always_upper=True,
@@ -326,7 +331,7 @@ def build_segments(fasta_path, window_size, stride, max_n_ratio, chromosomes=Non
         chr_list = [c.strip() for c in chromosomes.split(',')]
         chr_names = [c for c in chr_names if c in chr_list]
         if not chr_names:
-            print("❌ 指定的染色体未在 FASTA 中找到")
+            print("❌ Specified chromosomes were not found in the FASTA")
             sys.exit(1)
 
     segments, genome_info = [], {}
@@ -385,14 +390,14 @@ class GenomeLLRDataset(Dataset):
         expected = len(sequence) + self.num_special_tokens
         if len(input_ids) != expected:
             raise RuntimeError(
-                "Tokenizer 长度不符 at %s:%d-%d: %d bp -> %d tokens, 期望 %d"
+                "Tokenizer length mismatch at %s:%d-%d: %d bp -> %d tokens, expected %d"
                 % (chr_name, start, end, len(sequence), len(input_ids), expected))
         return {"input_ids": input_ids, "seg_idx": idx,
                 "seq_bp_len": len(sequence)}
 
 
 # ============================================================================
-# LLR 计算 (与既有 18 列逐行一致)
+# LLR computation (matches the existing 18 columns line by line)
 # ============================================================================
 def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix,
                       seq_bp_lens):
@@ -426,17 +431,17 @@ def compute_llr_batch(logits, input_ids, nuc_token_ids, n_prefix, n_suffix,
 
 
 # ============================================================================
-# 自检
+# Self-test
 # ============================================================================
 def run_self_test(args):
-    print("=" * 60 + "\n自检模式\n" + "=" * 60)
+    print("=" * 60 + "\nSelf-test mode\n" + "=" * 60)
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     tk, model = _load_model_and_tokenizer(args.model_path, True)
     model = model.to(dev)
     nuc_ids = inspect_tokenizer(tk, True)
     low = detect_lowercase(tk)
     n_pre, n_suf = detect_special_tokens(tk, low, True)
-    print("🔤 tokenizer 需要小写: %s" % low)
+    print("🔤 Tokenizer requires lowercase: %s" % low)
 
     seq = ("ATGCGATCGATCGGCTAGCTAGCTAGCATCGATCGATTTACGCATCGACTG"
            "GCATCGATCGGATCCTAGCTAAGCTTGCATGCATCGATCGATCGGGATCCA")
@@ -444,7 +449,7 @@ def run_self_test(args):
                    padding=False, truncation=False, return_token_type_ids=False,
                    return_attention_mask=False,
                    return_special_tokens_mask=False)['input_ids'].to(dev)
-    print("[0] bp=%d -> tokens=%d (前缀=%d, 后缀=%d)"
+    print("[0] bp=%d -> tokens=%d (prefix=%d, suffix=%d)"
           % (len(seq), input_ids.shape[1], n_pre, n_suf))
     with torch.inference_mode():
         logits = forward_logits(model, input_ids)
@@ -452,23 +457,23 @@ def run_self_test(args):
     assert logits.shape[-1] >= 5
 
     llr = compute_llr_batch(logits, input_ids, nuc_ids, n_pre, n_suf, [len(seq)])[0]
-    print("[2] LLR shape=%s (期望 (%d, 4))" % (llr.shape, len(seq)))
-    assert llr.shape == (len(seq), 4), "形状错误: %s" % (llr.shape,)
+    print("[2] LLR shape=%s (expected (%d, 4))" % (llr.shape, len(seq)))
+    assert llr.shape == (len(seq), 4), "Invalid shape: %s" % (llr.shape,)
 
     llr32 = llr.astype(np.float32)
     ref_col = np.array([NUC_ORDER.index(b) for b in seq])
     ref_vals = llr32[np.arange(len(seq)), ref_col]
-    print("[3] 参考碱基列 |max| = %.6f (期望 0)" % np.abs(ref_vals).max())
-    assert np.abs(ref_vals).max() < 1e-3, "参考碱基列不为 0, 索引有误"
-    print("[4] 非参考碱基 LLR<=0 比例 = %.3f"
+    print("[3] Reference-base column |max| = %.6f (expected 0)" % np.abs(ref_vals).max())
+    assert np.abs(ref_vals).max() < 1e-3, "Reference-base column is not zero; indices are incorrect"
+    print("[4] Fraction of non-reference-base LLR<=0 = %.3f"
           % float((llr32[llr32 != 0] <= 0).mean()))
     n_nan, n_inf = int(np.isnan(llr32).sum()), int(np.isinf(llr32).sum())
-    print("[5] NaN=%d Inf=%d (期望 0, 0)" % (n_nan, n_inf))
-    assert n_nan == 0 and n_inf == 0, "出现 NaN/Inf"
+    print("[5] NaN=%d Inf=%d (expected 0, 0)" % (n_nan, n_inf))
+    assert n_nan == 0 and n_inf == 0, "NaN/Inf encountered"
     print("[6] mean=%.4f std=%.4f min=%.4f max=%.4f"
           % (llr32.mean(), llr32.std(), llr32.min(), llr32.max()))
 
-    print("\n[7] 8192bp 吞吐基准 (batch_size=%d)" % args.batch_size)
+    print("\n[7] 8192bp throughput benchmark (batch_size=%d)" % args.batch_size)
     big = torch.randint(0, min(logits.shape[-1], 5),
                         (args.batch_size, args.window_size + n_pre + n_suf),
                         device=dev)
@@ -487,15 +492,15 @@ def run_self_test(args):
         dt = (time.time() - t0) / 3
     if dev.type == 'cuda':
         peak = torch.cuda.max_memory_allocated() / 1024 ** 3
-        print("    每 batch %.3fs -> %.2f 窗口/s, 峰值显存 %.2f GB"
+        print("    %.3fs per batch -> %.2f windows/s, peak memory %.2f GB"
               % (dt, args.batch_size / dt, peak))
-        print("    全基因组 ~14544 窗口预计 %.2f 小时"
+        print("    Estimated %.2f hours for ~14544 whole-genome windows"
               % (14544 * dt / args.batch_size / 3600))
-    print("\n✅ 自检全部通过\n" + "=" * 60)
+    print("\n✅ All self-tests passed\n" + "=" * 60)
 
 
 # ============================================================================
-# 主流程
+# Main workflow
 # ============================================================================
 def main():
     args = parse_args()
@@ -510,9 +515,9 @@ def main():
         run_self_test(args)
         return
 
-    out_dir = resolve_out_dir(args.output_dir)     # 提前校验, 免跑完才发现非法
+    out_dir = resolve_out_dir(args.output_dir)     # Validate early to avoid discovering an invalid path after the run
     if args.stride != args.window_size:
-        print("⚠️  stride(%d) != window_size(%d); 下游非重叠假设会被破坏"
+        print("⚠️  stride(%d) != window_size(%d); this breaks the downstream non-overlap assumption"
               % (args.stride, args.window_size))
 
     from accelerate import Accelerator, InitProcessGroupKwargs
@@ -523,17 +528,17 @@ def main():
         kwargs_handlers=[InitProcessGroupKwargs(timeout=timedelta(seconds=86400))])
     is_main = accelerator.is_main_process
     if is_main:
-        print("🚀 Device: %s, 进程数: %d" % (accelerator.device, accelerator.num_processes))
+        print("🚀 Device: %s, Processes: %d" % (accelerator.device, accelerator.num_processes))
         print("🎯 precision: %s" % args.precision)
-        print("📥 加载模型: %s" % args.model_path)
+        print("📥 Loading model: %s" % args.model_path)
 
     tokenizer, model = _load_model_and_tokenizer(args.model_path, is_main)
     nuc_token_ids = inspect_tokenizer(tokenizer, is_main)
     use_lowercase = detect_lowercase(tokenizer)
     n_prefix, n_suffix = detect_special_tokens(tokenizer, use_lowercase, is_main)
     if is_main:
-        print("🔤 tokenizer 需要小写: %s" % use_lowercase)
-        print("\n📂 构建片段: %s" % args.genome_fasta)
+        print("🔤 Tokenizer requires lowercase: %s" % use_lowercase)
+        print("\n📂 Building segments: %s" % args.genome_fasta)
 
     segments, genome_info = build_segments(
         args.genome_fasta, args.window_size, args.stride,
@@ -543,7 +548,7 @@ def main():
     if is_main:
         for name, length in genome_info.items():
             print("   %s: %12d bp" % (name, length))
-        print("   总片段数: %d (窗口=%d, 步长=%d)"
+        print("   Total segments: %d (window=%d, stride=%d)"
               % (len(segments), args.window_size, args.stride))
 
     dataset = GenomeLLRDataset(args.genome_fasta, tokenizer, segments,
@@ -562,7 +567,7 @@ def main():
                           sequence_always_upper=True, rebuild=False)
     total_start = time.time()
     if is_main:
-        print("\n🔥 开始推理...")
+        print("\n🔥 Starting inference...")
 
     with torch.inference_mode():
         for batch in tqdm(loader, desc="Computing LLR (Botanic1-S)",
@@ -590,7 +595,7 @@ def main():
             except RuntimeError as e:
                 if "out of memory" in str(e).lower():
                     n_oom += len(seg_indices)
-                    print("\n⚠️  [GPU %d] OOM! 丢弃 %d 个片段, 请减小 --batch_size"
+                    print("\n⚠️  [GPU %d] OOM! Discarded %d segments; reduce --batch_size"
                           % (accelerator.process_index, len(seg_indices)))
                     torch.cuda.empty_cache()
                     gc.collect()
@@ -602,16 +607,16 @@ def main():
     model_name = os.path.basename(os.path.normpath(args.model_path))
     rank = accelerator.process_index
     rank_path = out_file(out_dir, "%s_llrs_rank%d.pkl" % (model_name, rank))
-    print("\n💾 [GPU %d] 保存 %d 个片段 → %s"
+    print("\n💾 [GPU %d] Saved %d segments → %s"
           % (rank, len(local_results), rank_path))
     if n_oom:
-        print("⚠️  因 OOM 丢失 %d 个片段, 该 rank 覆盖不完整!" % n_oom)
+        print("⚠️  Lost %d segments due to OOM; coverage for this rank is incomplete!" % n_oom)
     rank_path.write_bytes(pickle.dumps(local_results,
                                        protocol=pickle.HIGHEST_PROTOCOL))
 
     accelerator.wait_for_everyone()
     if is_main:
-        print("\n✅ 完成! 耗时 %.1fs" % (time.time() - total_start))
+        print("\n✅ Completed! Elapsed %.1fs" % (time.time() - total_start))
         meta = {
             "model": model_name,
             "genome": args.genome_fasta,
@@ -625,9 +630,10 @@ def main():
             "precision": args.precision,
             "scoring": "unmasked_single_forward",
             "scoring_note": (
-                "Botanic1 官方 zero_shot_llr.py 用 masked-marginal 打分; 本脚本为与"
-                "既有 18 个 teacher 列同尺度, 改用不掩码单次前向。因此本列不可与"
-                "论文报告的 AUROC 0.711 直接对照。"),
+                "Botanic1's official zero_shot_llr.py uses masked-marginal scoring; "
+                "this script uses an unmasked single forward pass to match the scale "
+                "of the existing 18 teacher columns. Therefore, this column cannot be "
+                "directly compared with the paper's reported AUROC 0.711."),
         }
         meta_path = out_file(out_dir, "%s_meta.pkl" % model_name)
         meta_path.write_bytes(pickle.dumps(meta))

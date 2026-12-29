@@ -37,8 +37,6 @@ pip install "transformers==4.57.3" accelerate mamba-ssm triton pyfaidx numpy pan
 
 For GPN, PlantCAD2, NTv3, PlantBiMoE and Botanic1, create independent environments and use the versions specified by their respective model documentation. The commands above are reference requirements for PlantCaduceus/PlantVEP-Distill, not a common version lock for every teacher.
 
-Genome-wide scoring and distillation require CUDA; the fused Mamba layers have no CPU path.
-
 ## 2. Genome-wide LLR scoring ✒️
 
 Score every SNV in non-overlapping windows (512 bp for PlantCaduceus/GPN, 8,192 bp for PlantCAD2/NTv3/PlantBiMoE/Botanic1) and write per-model LLR shards:
@@ -93,7 +91,13 @@ All analysis figures and case-study tables are reproduced in the species noteboo
 | [`notebooks/Maize/maize_variant_analysis.ipynb`](./notebooks/Maize/maize_variant_analysis.ipynb) | Maize panels: enrichment, AUROC, 15 causal mutations. |
 | [`notebooks/CrossSpecies/cross_species_transfer.ipynb`](./notebooks/CrossSpecies/cross_species_transfer.ipynb) | Cross-species transfer matrix (odds ratios and AUROCs). |
 
-Case-study tables ship in `data/` (`ath_validated_19`, `rice_validated_19`, `maize_validated_15`). Point the notebooks at your downloaded `*-vep` snapshot and run all cells; figures are written next to each notebook.
+The `data/` directory contains three precomputed case-study tables:
+
+- `ath_validated_19_percentiles_long.csv`: scores and genome-wide percentiles for 19 candidate Arabidopsis EMS mutations.
+- `rice_validated_19_percentiles_long.csv`: scores and percentiles for 19 validated rice causal mutations.
+- `maize_validated_15_percentiles_long.csv`: scores and percentiles for 15 validated maize causal mutations.
+
+Here, `*-vep` refers to the Hugging Face dataset repositories listed above, not a file format. Download the dataset required for a species, set `PLANTVEP_RAW_ROOT` to the parent directory containing `Ath/`, `Rice/`, or `Maize/`, and run the corresponding notebook. Figures are written next to each notebook.
 
 ## Environment variables
 

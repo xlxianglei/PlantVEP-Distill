@@ -10,14 +10,15 @@ Runtime contract:
   environment variables named in each entry point's constants.
 - Caduceus inference requires CUDA, Triton, `mamba_ssm`, and the project model
   remote code; CPU is not a supported path for these fused layers.
-- Maize inference defaults to NC_050096.1 through NC_050105.1 only; pass
-  `--chromosomes` explicitly when changing the target set.
 - The shipped `result_all.parquet` score columns are already minor-allele
   fold-corrected. Raw cache pickles remain ALT-vs-REF inputs.
 
-Rice student inference uses only `inference/compute_llr_rice.py`, which loads
-the released `xxl0001/PlantVEP-Distill-Rice` 2.0-epoch checkpoint from
-Hugging Face.
+The [Arabidopsis trainer](./distillation/train_cod_plantcaduceus_arabidopsis.py)
+defaults to three epochs with half-epoch snapshots for the full genome. The
+chromosome-subset runs use the second half of TAIR10 chromosome 5 for validation.
+See the [training commands](../README.md#whole-genome-training) for inputs,
+step counting, early stopping and model selection. The rice and maize analysis
+notebooks use previously computed scores.
 
 Historical figure, evaluation and ensemble-search scripts are not shipped; the
 species notebooks are the supported regeneration path for every analysis figure

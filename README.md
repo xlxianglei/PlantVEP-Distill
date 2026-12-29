@@ -99,14 +99,6 @@ The `data/` directory contains three precomputed case-study tables:
 
 Here, `*-vep` refers to the Hugging Face dataset repositories listed above, not a file format. Download the dataset required for a species, set `PLANTVEP_RAW_ROOT` to the corresponding species directory (for example, `/path/to/huggingface/Ath`), and run the notebook. Figures are written next to each notebook.
 
-## Paths and optional settings
-
-| Variable | Purpose |
-| :--- | :--- |
-| `PLANTVEP_REPO_ROOT` | Local repository root containing `code/`, `data/`, and `notebooks/`. The training script detects it automatically; the Rice and Maize notebooks use it to locate the case-study CSV files. |
-| `PLANTVEP_RAW_ROOT` | Species-specific dataset directory containing `unmask_llr/`, such as `/path/to/huggingface/Ath` or `/path/to/huggingface/Rice`. |
-| `PLANTVEP_ARIAL_PATH` | Optional path to an Arial `.ttf` file. This only changes the figure font and does not affect analysis results. |
-
 ## Citation
 
 Manuscript in preparation.

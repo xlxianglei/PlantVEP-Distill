@@ -97,15 +97,15 @@ The `data/` directory contains three precomputed case-study tables:
 - `rice_validated_19_percentiles_long.csv`: scores and percentiles for 19 validated rice causal mutations.
 - `maize_validated_15_percentiles_long.csv`: scores and percentiles for 15 validated maize causal mutations.
 
-Here, `*-vep` refers to the Hugging Face dataset repositories listed above, not a file format. Download the dataset required for a species, set `PLANTVEP_RAW_ROOT` to the parent directory containing `Ath/`, `Rice/`, or `Maize/`, and run the corresponding notebook. Figures are written next to each notebook.
+Here, `*-vep` refers to the Hugging Face dataset repositories listed above, not a file format. Download the dataset required for a species, set `PLANTVEP_RAW_ROOT` to the corresponding species directory (for example, `/path/to/huggingface/Ath`), and run the notebook. Figures are written next to each notebook.
 
-## Environment variables
+## Paths and optional settings
 
 | Variable | Purpose |
 | :--- | :--- |
-| `PLANTVEP_REPO_ROOT` | Repository root used by the `code/` entry points (defaults to the author's cluster path). |
-| `PLANTVEP_RAW_ROOT` | Raw cache root read by the notebooks (the `huggingface/<species>` layout of the `*-vep` datasets). |
-| `PLANTVEP_ARIAL_PATH` | Optional Arial font for figure rendering; matplotlib's default is used when absent. |
+| `PLANTVEP_REPO_ROOT` | Local repository root containing `code/`, `data/`, and `notebooks/`. The training script detects it automatically; the Rice and Maize notebooks use it to locate the case-study CSV files. |
+| `PLANTVEP_RAW_ROOT` | Species-specific dataset directory containing `unmask_llr/`, such as `/path/to/huggingface/Ath` or `/path/to/huggingface/Rice`. |
+| `PLANTVEP_ARIAL_PATH` | Optional path to an Arial `.ttf` file. This only changes the figure font and does not affect analysis results. |
 
 ## Citation
 

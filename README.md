@@ -1,7 +1,7 @@
 # PlantVEP-Distill
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
-[![Python Version](https://img.shields.io/badge/python-3.8%2B-blue.svg)](https://www.python.org/)
+[![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
 PlantVEP-Distill predicts the functional impact of single-nucleotide variants in plants. Each species model is a PlantCaduceus-l28 backbone distilled from the per-variant log-likelihood-ratio (LLR) ensemble of several plant genomic foundation models, and is evaluated zero-shot on rare-vs-common enrichment, missense-vs-synonymous discrimination and experimentally validated causal mutations.
 
@@ -18,15 +18,24 @@ Model weights and genome-wide score caches are hosted on Hugging Face:
 | Dataset | [`xxl0001/PlantVEP-Distill-Rice-vep`](https://huggingface.co/datasets/xxl0001/PlantVEP-Distill-Rice-vep) | IRGSP-1.0 reference, 3K Rice Genomes variants, conservation tracks, LLR caches, `result_all.parquet` |
 | Dataset | [`xxl0001/PlantVEP-Distill-Maize-vep`](https://huggingface.co/datasets/xxl0001/PlantVEP-Distill-Maize-vep) | B73 v5 reference, MaizeGDB variants, conservation tracks, LLR caches, `result_all.parquet` |
 
-Download a single table or one model's shards with `hf_hub_download`, or pull a complete snapshot with `hf download <repo_id> --repo-type dataset`.
-
 ## 1. Install 🚀
+
+Clone the repository once, then use a separate virtual environment for each model family:
 
 ```bash
 git clone https://github.com/xlxianglei/PlantVEP-Distill.git
 cd PlantVEP-Distill
-pip install torch transformers accelerate mamba-ssm triton pyfaidx numpy pandas pyarrow
 ```
+
+A single environment is not recommended for all teacher models. GPN, PlantCaduceus/PlantVEP-Distill, PlantCAD2, NTv3, PlantBiMoE and Botanic1 can require different Python, PyTorch, Transformers, Triton and CUDA versions. Install only the dependencies required by the model you plan to run, following that model's checkpoint documentation.
+
+For PlantCaduceus and PlantVEP-Distill, use Python 3.10+, a CUDA-compatible PyTorch 2.6+ installation and Transformers 4.57.3. Install the PyTorch build appropriate for your CUDA version, then install the remaining reference dependencies:
+
+```bash
+pip install "transformers==4.57.3" accelerate mamba-ssm triton pyfaidx numpy pandas pyarrow tqdm
+```
+
+For GPN, PlantCAD2, NTv3, PlantBiMoE and Botanic1, create independent environments and use the versions specified by their respective model documentation. The commands above are reference requirements for PlantCaduceus/PlantVEP-Distill, not a common version lock for every teacher.
 
 Genome-wide scoring and distillation require CUDA; the fused Mamba layers have no CPU path.
 

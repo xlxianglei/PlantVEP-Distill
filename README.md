@@ -1,6 +1,6 @@
 # PlantVEP-Distill
 
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
 PlantVEP-Distill predicts the functional impact of single-nucleotide variants in plants. Each species model is a PlantCaduceus-l28 backbone distilled from the per-variant log-likelihood-ratio (LLR) ensemble of several plant genomic foundation models, and is evaluated zero-shot on rare-vs-common enrichment, missense-vs-synonymous discrimination and experimentally validated causal mutations.
@@ -109,4 +109,4 @@ Manuscript in preparation.
 
 ## License
 
-Apache-2.0. See [LICENSE](./LICENSE).
+MIT. See [LICENSE](./LICENSE).
